@@ -754,6 +754,7 @@ endif(BUILD_FEM_VTK_PYTHON)
 SET(FemGuiTests_SRCS
     femtest/gui/__init__.py
     femtest/gui/test_open.py
+    femtest/gui/test_post_filter.py
 )
 
 SET(FemGuiUtils_SRCS

@@ -28,15 +28,24 @@
 #include <Inventor/nodes/SoCoordinate3.h>
 #include <Inventor/nodes/SoMarkerSet.h>
 
-#include <sstream>
+#include <algorithm>
+#include <array>
 #include <limits>
+#include <ranges>
+#include <sstream>
+#include <string_view>
+#include <utility>
+#include <vtkDataSet.h>
+#include <vtkPointData.h>
 #include <QApplication>
 #include <QMessageBox>
 #include <QMetaMethod>
 #include <QToolTip>
 
 #include <App/Document.h>
+#include <App/PropertyPythonObject.h>
 #include <Base/Console.h>
+#include <Base/Interpreter.h>
 #include <Base/UnitsApi.h>
 #include <Gui/Action.h>
 #include <Gui/Application.h>
@@ -49,7 +58,9 @@
 #include <Gui/View3DInventorViewer.h>
 #include <Mod/Fem/App/FemPostFilter.h>
 #include <Mod/Fem/App/FemPostBranchFilter.h>
+#include <Mod/Fem/App/FemPostGroupExtension.h>
 #include <Mod/Fem/App/FemPostPipeline.h>
+#include <Mod/Fem/App/FemSolverObject.h>
 
 #include "ui_TaskPostCalculator.h"
 #include "ui_TaskPostClip.h"
@@ -72,6 +83,198 @@
 
 using namespace FemGui;
 using namespace Gui;
+
+namespace
+{
+
+Fem::FemPostPipeline* rootPostPipeline(App::DocumentObject* obj)
+{
+    App::DocumentObject* current = obj;
+    while (current) {
+        if (auto* pipeline = freecad_cast<Fem::FemPostPipeline*>(current)) {
+            return pipeline;
+        }
+        current = Fem::FemPostGroupExtension::getGroupOfObject(current);
+    }
+    return nullptr;
+}
+
+bool isCalculiXFrdPipeline(Fem::FemPostPipeline* pipeline)
+{
+    if (!pipeline) {
+        return false;
+    }
+
+    // Refactored CalculiX writes raw .frd units (mm, MPa) into the pipeline
+    // rather than scaling to SI (m, Pa) like legacy FemVTKTools exports.
+    bool hasSolverLink = false;
+    for (const App::DocumentObject* parent : pipeline->getInList()) {
+        if (!parent || !parent->isDerivedFrom<Fem::FemSolverObject>()) {
+            continue;
+        }
+        hasSolverLink = true;
+        const auto* proxyProp
+            = dynamic_cast<const App::PropertyPythonObject*>(parent->getPropertyByName("Proxy"));
+        if (!proxyProp) {
+            continue;
+        }
+        Base::PyGILStateLocker lock;
+        try {
+            const Py::Object proxy = proxyProp->getValue();
+            if (proxy.hasAttr("Type")) {
+                const std::string solverType
+                    = Py::String(proxy.getAttr("Type")).as_std_string("utf-8");
+                if (solverType == "Fem::SolverCalculiX") {
+                    return true;
+                }
+            }
+        }
+        catch (Py::Exception& e) {
+            e.clear();
+        }
+    }
+
+    if (hasSolverLink) {
+        return false;
+    }
+
+    if (vtkDataSet* dset = pipeline->getDataSet()) {
+        if (vtkPointData* pd = dset->GetPointData()) {
+            return pd->HasArray("Stress") || pd->HasArray("Maximum Absolute Principal Stress");
+        }
+    }
+    return false;
+}
+
+const char* fieldUnitForName(std::string_view fieldName, bool calculixFrdUnits)
+{
+    using FieldUnitEntry = std::pair<std::string_view, const char*>;
+
+    if (calculixFrdUnits) {
+        static constexpr auto ccxFrdUnits = std::to_array<FieldUnitEntry>({
+            {"Stress", "MPa"},
+            {"von Mises Stress", "MPa"},
+            {"Tresca Stress", "MPa"},
+            {"Major Principal Stress", "MPa"},
+            {"Intermediate Principal Stress", "MPa"},
+            {"Minor Principal Stress", "MPa"},
+            {"Maximum Absolute Principal Stress", "MPa"},
+            {"Major Principal Stress Vector", "MPa"},
+            {"Intermediate Principal Stress Vector", "MPa"},
+            {"Minor Principal Stress Vector", "MPa"},
+            {"Stress xx component", "MPa"},
+            {"Stress xy component", "MPa"},
+            {"Stress xz component", "MPa"},
+            {"Stress yy component", "MPa"},
+            {"Stress yz component", "MPa"},
+            {"Stress zz component", "MPa"},
+            {"Displacement", "mm"},
+            {"Displacement Magnitude", "mm"},
+            {"Contact Displacement", "mm"},
+            {"Heat Flux", "mW/mm^2"},
+            {"Potential", "mV"},
+        });
+        const auto it = std::ranges::find(ccxFrdUnits, fieldName, &FieldUnitEntry::first);
+        if (it != ccxFrdUnits.end()) {
+            return it->second;
+        }
+    }
+
+    static constexpr auto siFieldUnits = std::to_array<FieldUnitEntry>({
+        // CCX legacy / SI names
+        {"von Mises Stress", "Pa"},
+        {"Tresca Stress", "Pa"},
+        {"Major Principal Stress", "Pa"},
+        {"Intermediate Principal Stress", "Pa"},
+        {"Minor Principal Stress", "Pa"},
+        {"Major Principal Stress Vector", "Pa"},
+        {"Intermediate Principal Stress Vector", "Pa"},
+        {"Minor Principal Stress Vector", "Pa"},
+        {"Stress xx component", "Pa"},
+        {"Stress xy component", "Pa"},
+        {"Stress xz component", "Pa"},
+        {"Stress yy component", "Pa"},
+        {"Stress yz component", "Pa"},
+        {"Stress zz component", "Pa"},
+        {"Displacement", "m"},
+        {"Displacement Magnitude", "m"},
+        {"Temperature", "K"},
+        // Elmer names
+        {"current density", "A/m^2"},
+        {"current density re", "A/m^2"},
+        {"current density im", "A/m^2"},
+        {"current density abs", "A/m^2"},
+        {"electric energy density", "J/m^3"},
+        {"electric field", "V/m"},
+        {"electric field re", "V/m"},
+        {"electric field im", "V/m"},
+        {"electric field abs", "V/m"},
+        {"electric flux", "A*s/m^2"},
+        {"electric force density", "N/m^2"},
+        {"harmonic loss linear", "W"},
+        {"harmonic loss quadratic", "W"},
+        {"joule heating", "J"},
+        {"nodal joule heating", "J"},
+        {"magnetic field strength", "A/m"},
+        {"magnetic field strength re", "A/m"},
+        {"magnetic field strength im", "A/m"},
+        {"magnetic field strength abs", "A/m"},
+        {"magnetic flux density", "T"},
+        {"magnetic flux density re", "T"},
+        {"magnetic flux density im", "T"},
+        {"magnetic flux density abs", "T"},
+        {"maxwell stress 1", "As/m^3"},
+        {"maxwell stress 2", "As/m^3"},
+        {"maxwell stress 3", "As/m^3"},
+        {"maxwell stress 4", "As/m^3"},
+        {"maxwell stress 5", "As/m^3"},
+        {"maxwell stress 6", "As/m^3"},
+        {"maxwell stress re 1", "As/m^3"},
+        {"maxwell stress re 2", "As/m^3"},
+        {"maxwell stress re 3", "As/m^3"},
+        {"maxwell stress re 4", "As/m^3"},
+        {"maxwell stress re 5", "As/m^3"},
+        {"maxwell stress re 6", "As/m^3"},
+        {"maxwell stress im 1", "As/m^3"},
+        {"maxwell stress im 2", "As/m^3"},
+        {"maxwell stress im 3", "As/m^3"},
+        {"maxwell stress im 4", "As/m^3"},
+        {"maxwell stress im 5", "As/m^3"},
+        {"maxwell stress im 6", "As/m^3"},
+        {"nodal force", "N"},
+        {"potential", "V"},
+        {"potential re", "V"},
+        {"potential im", "V"},
+        {"potential abs", "V"},
+        {"av", "V"},
+        {"av re", "V"},
+        {"av im", "V"},
+        {"av abs", "V"},
+        {"potential flux", "W/m^2"},
+        // potential loads are in Coulomb: https://www.elmerfem.org/forum/viewtopic.php?t=7780
+        {"potential loads", "C"},
+        {"temperature flux", "W/m^2"},
+    });
+    const auto it = std::ranges::find(siFieldUnits, fieldName, &FieldUnitEntry::first);
+    if (it != siFieldUnits.end()) {
+        return it->second;
+    }
+
+    // Elmer EigenMode names include mode suffixes, so check by prefix.
+    if (fieldName.starts_with("tresca") || fieldName.starts_with("vonmises")
+        || fieldName.starts_with("stress_") || fieldName.starts_with("principal stress")) {
+        return "Pa";
+    }
+    if (fieldName.starts_with("displacement")) {
+        return "m";
+    }
+    if (fieldName.starts_with("temperature") && fieldName != "temperature flux") {
+        return "K";
+    }
+    return "";
+}
+
+}  // namespace
 
 // ***************************************************************************
 // point marker
@@ -1181,6 +1384,10 @@ TaskPostDataAtPoint::TaskPostDataAtPoint(ViewProviderFemPostDataAtPoint* view, Q
     // the point filter object needs to be recomputed
     // to fill all fields with data at the current point
     getObject()->recomputeFeature();
+    auto currentField = getTypedView<ViewProviderFemPostObject>()->Field.getValue();
+    if (currentField > 0) {
+        onFieldActivated(currentField);
+    }
 }
 
 TaskPostDataAtPoint::~TaskPostDataAtPoint()
@@ -1334,127 +1541,20 @@ void TaskPostDataAtPoint::onFieldActivated(int i)
 {
     getTypedView<ViewProviderFemPostObject>()->Field.setValue(i);
     std::string FieldName = ui->Field->currentText().toStdString();
+    auto* filter = getObject<Fem::FemPostDataAtPointFilter>();
     // there is no "None" for the FieldName property, thus return here
     if (FieldName == "None") {
-        getObject<Fem::FemPostDataAtPointFilter>()->Unit.setValue("");
+        filter->Unit.setValue("");
         ui->ValueAtPoint->clear();
         return;
     }
-    getObject<Fem::FemPostDataAtPointFilter>()->FieldName.setValue(FieldName);
+    filter->FieldName.setValue(FieldName);
 
-    // Set the unit for the different known result types.
+    const bool useCcxFrdUnits = isCalculiXFrdPipeline(rootPostPipeline(filter));
+    filter->Unit.setValue(fieldUnitForName(FieldName, useCcxFrdUnits));
 
-    //  CCX names
-    if ((FieldName == "von Mises Stress") || (FieldName == "Tresca Stress")
-        || (FieldName == "Major Principal Stress") || (FieldName == "Intermediate Principal Stress")
-        || (FieldName == "Minor Principal Stress") || (FieldName == "Major Principal Stress Vector")
-        || (FieldName == "Intermediate Principal Stress Vector")
-        || (FieldName == "Minor Principal Stress Vector") || (FieldName == "Stress xx component")
-        || (FieldName == "Stress xy component") || (FieldName == "Stress xz component")
-        || (FieldName == "Stress yy component") || (FieldName == "Stress yz component")
-        || (FieldName == "Stress zz component")) {
-        getObject<Fem::FemPostDataAtPointFilter>()->Unit.setValue("Pa");
-    }
-    // The Elmer names are different. If there are EigenModes, the names are unique for
-    // every mode. Therefore we only check for the beginning of the name.
-    else if (
-        (FieldName.find("tresca", 0) == 0) || (FieldName.find("vonmises", 0) == 0)
-        || (FieldName.find("stress_", 0) == 0) || (FieldName.find("principal stress", 0) == 0)
-    ) {
-        getObject<Fem::FemPostDataAtPointFilter>()->Unit.setValue("Pa");
-    }
-    else if (
-        (FieldName == "current density") || (FieldName == "current density re")
-        || (FieldName == "current density im") || (FieldName == "current density abs")
-    ) {
-        getObject<Fem::FemPostDataAtPointFilter>()->Unit.setValue("A/m^2");
-    }
-    else if (
-        (FieldName == "Displacement") || (FieldName == "Displacement Magnitude")
-        || (FieldName.find("displacement", 0) == 0)
-    ) {  // Elmer name
-        getObject<Fem::FemPostDataAtPointFilter>()->Unit.setValue("m");
-    }
-    else if (FieldName == "electric energy density") {
-        getObject<Fem::FemPostDataAtPointFilter>()->Unit.setValue("J/m^3");
-    }
-    else if (
-        (FieldName == "electric field") || (FieldName == "electric field re")
-        || (FieldName == "electric field im") || (FieldName == "electric field abs")
-    ) {
-        getObject<Fem::FemPostDataAtPointFilter>()->Unit.setValue("V/m");
-    }
-    else if (FieldName == "electric flux") {
-        getObject<Fem::FemPostDataAtPointFilter>()->Unit.setValue("A*s/m^2");
-    }
-    else if (FieldName == "electric force density") {
-        getObject<Fem::FemPostDataAtPointFilter>()->Unit.setValue("N/m^2");
-    }
-    else if ((FieldName == "harmonic loss linear") || (FieldName == "harmonic loss quadratic")) {
-        getObject<Fem::FemPostDataAtPointFilter>()->Unit.setValue("W");
-    }
-    else if ((FieldName == "joule heating") || (FieldName == "nodal joule heating")) {
-        getObject<Fem::FemPostDataAtPointFilter>()->Unit.setValue("J");
-    }
-    else if (
-        (FieldName == "magnetic field strength") || (FieldName == "magnetic field strength re")
-        || (FieldName == "magnetic field strength im") || (FieldName == "magnetic field strength abs")
-    ) {
-        getObject<Fem::FemPostDataAtPointFilter>()->Unit.setValue("A/m");
-    }
-    else if (
-        (FieldName == "magnetic flux density") || (FieldName == "magnetic flux density re")
-        || (FieldName == "magnetic flux density im") || (FieldName == "magnetic flux density abs")
-    ) {
-        getObject<Fem::FemPostDataAtPointFilter>()->Unit.setValue("T");
-    }
-    else if (
-        (FieldName == "maxwell stress 1") || (FieldName == "maxwell stress 2")
-        || (FieldName == "maxwell stress 3") || (FieldName == "maxwell stress 4")
-        || (FieldName == "maxwell stress 5") || (FieldName == "maxwell stress 6")
-        || (FieldName == "maxwell stress re 1") || (FieldName == "maxwell stress re 2")
-        || (FieldName == "maxwell stress re 3") || (FieldName == "maxwell stress re 4")
-        || (FieldName == "maxwell stress re 5") || (FieldName == "maxwell stress re 6")
-        || (FieldName == "maxwell stress im 1") || (FieldName == "maxwell stress im 2")
-        || (FieldName == "maxwell stress im 3") || (FieldName == "maxwell stress im 4")
-        || (FieldName == "maxwell stress im 5") || (FieldName == "maxwell stress im 6")
-    ) {
-        getObject<Fem::FemPostDataAtPointFilter>()->Unit.setValue("As/m^3");
-    }
-    else if (FieldName == "nodal force") {
-        getObject<Fem::FemPostDataAtPointFilter>()->Unit.setValue("N");
-    }
-    else if (
-        (FieldName == "potential") || (FieldName == "potential re") || (FieldName == "potential im")
-        || (FieldName == "potential abs") || (FieldName == "av") || (FieldName == "av re")
-        || (FieldName == "av im") || (FieldName == "av abs")
-    ) {
-        getObject<Fem::FemPostDataAtPointFilter>()->Unit.setValue("V");
-    }
-    else if (FieldName == "potential flux") {
-        getObject<Fem::FemPostDataAtPointFilter>()->Unit.setValue("W/m^2");
-    }
-    // potential loads are in Coulomb: https://www.elmerfem.org/forum/viewtopic.php?t=7780
-    else if (FieldName == "potential loads") {
-        getObject<Fem::FemPostDataAtPointFilter>()->Unit.setValue("C");
-    }
-    else if (
-        // CalculiX name
-        FieldName == "Temperature" ||
-        // Elmer name
-        ((FieldName.find("temperature", 0) == 0) && (FieldName != "temperature flux"))
-    ) {
-        getObject<Fem::FemPostDataAtPointFilter>()->Unit.setValue("K");
-    }
-    else if (FieldName == "temperature flux") {
-        getObject<Fem::FemPostDataAtPointFilter>()->Unit.setValue("W/m^2");
-    }
-    else {
-        getObject<Fem::FemPostDataAtPointFilter>()->Unit.setValue("");
-    }
-
-    auto pointValue = getObject<Fem::FemPostDataAtPointFilter>()->PointData[0];
-    showValue(pointValue, getObject<Fem::FemPostDataAtPointFilter>()->Unit.getValue());
+    const double pointValue = filter->PointData.getSize() > 0 ? filter->PointData[0] : 0.0;
+    showValue(pointValue, filter->Unit.getValue());
 }
 
 void TaskPostDataAtPoint::showValue(double pointValue, const char* unitStr)
