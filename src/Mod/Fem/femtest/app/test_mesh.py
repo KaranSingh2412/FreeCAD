@@ -667,3 +667,101 @@ class TestMeshGroups(unittest.TestCase):
             new_fm.getGroupElements(new_fm.Groups[0]),
             msg="Group elements not retained",
         )
+
+    def test_group_xdmf_export(self):
+        """
+        Export XDMF meshes with 0DElement and Node groups across 1st- and 2nd-order meshes
+        """
+        from xml.etree import ElementTree as ET
+
+        from femexamples.meshes.mesh_canticcx_tetra10 import create_elements
+        from femexamples.meshes.mesh_canticcx_tetra10 import create_nodes
+        from feminout import writeFenicsXDMF
+
+        tmp_dir = testtools.get_fem_test_tmp_dir()
+
+        # 1st-order VTK mesh where 0DElement ID (4) differs from target node ID (3 -> XDMF index 2)
+        vtk_file = join(tmp_dir, "xdmf_groups_order1.vtk")
+        with open(vtk_file, "w", encoding="utf-8") as fp:
+            fp.write(
+                "# vtk DataFile Version 2.0\n"
+                "Gmsh output\n"
+                "ASCII\n"
+                "DATASET UNSTRUCTURED_GRID\n"
+                "POINTS 4 double\n"
+                "0 0 0\n"
+                "1 0 0\n"
+                "0 1 0\n"
+                "0 0 1\n"
+                "CELLS 4 14\n"
+                "4 0 1 2 3\n"
+                "3 0 1 2\n"
+                "2 0 1\n"
+                "1 2\n"
+                "CELL_TYPES 4\n"
+                "10\n"
+                "5\n"
+                "3\n"
+                "1\n"
+                "CELL_DATA 4\n"
+                "SCALARS CellEntityIds int 1\n"
+                "LOOKUP_TABLE default\n"
+                "1\n"
+                "2\n"
+                "3\n"
+                "4\n"
+            )
+
+        fm1 = Fem.FemMesh()
+        fm1.read(vtk_file, vtk_cell_group_array="CellEntityIds")
+        node_grp_id = fm1.addGroup("MyNodeGroup", "Node")
+        fm1.addGroupElements(node_grp_id, [2])
+
+        mesh_obj1 = self.document.addObject("Fem::FemMeshObject", "MeshOrder1")
+        mesh_obj1.FemMesh = fm1
+
+        xdmf1 = join(tmp_dir, "xdmf_groups_order1.xdmf")
+        writeFenicsXDMF.write_fenics_mesh_xdmf(mesh_obj1, xdmf1)
+
+        grids1 = {g.get("Name"): g for g in ET.parse(xdmf1).getroot().findall(".//Grid")}
+        self.assertEqual(grids1["base_mesh"].find("Topology").get("TopologyType"), "Tetrahedron")
+
+        for grid_name, expected_values in (
+            ("4_mesh", ["0", "0", "1", "0"]),
+            ("MyNodeGroup_mesh", ["0", "1", "0", "0"]),
+        ):
+            grid = grids1[grid_name]
+            topo = grid.find("Topology")
+            self.assertEqual(topo.get("TopologyType"), "Polyvertex")
+            self.assertEqual(topo.get("NodesPerElement"), "1")
+            self.assertEqual(topo.get("NumberOfElements"), "4")
+            self.assertEqual(topo.find("DataItem").text.split(), ["0", "1", "2", "3"])
+            attr = grid.find("Attribute")
+            self.assertEqual(attr.get("Center"), "Cell")
+            self.assertEqual(attr.find("DataItem").text.split(), expected_values)
+
+        # 2nd-order mesh with existing 0DElement groups plus an explicit Node group
+        fm2 = Fem.FemMesh()
+        self.assertTrue(create_nodes(fm2))
+        self.assertTrue(create_elements(fm2))
+        node_grp2_id = fm2.addGroup("SecondOrderNodes", "Node")
+        marked_nodes = list(fm2.Nodes.keys())[:2]
+        fm2.addGroupElements(node_grp2_id, marked_nodes)
+
+        mesh_obj2 = self.document.addObject("Fem::FemMeshObject", "MeshOrder2")
+        mesh_obj2.FemMesh = fm2
+
+        xdmf2 = join(tmp_dir, "xdmf_groups_order2.xdmf")
+        writeFenicsXDMF.write_fenics_mesh_xdmf(mesh_obj2, xdmf2)
+
+        grids2 = {g.get("Name"): g for g in ET.parse(xdmf2).getroot().findall(".//Grid")}
+        grid2 = grids2["SecondOrderNodes_mesh"]
+        topo2 = grid2.find("Topology")
+        self.assertEqual(topo2.get("TopologyType"), "Polyvertex")
+        self.assertEqual(topo2.get("NodesPerElement"), "1")
+        self.assertEqual(topo2.get("NumberOfElements"), str(fm2.NodeCount))
+        self.assertEqual(
+            topo2.find("DataItem").text.split(), [str(i) for i in range(fm2.NodeCount)]
+        )
+        expected2 = ["1" if nid in marked_nodes else "0" for nid in fm2.Nodes]
+        self.assertEqual(grid2.find("Attribute/DataItem").text.split(), expected2)

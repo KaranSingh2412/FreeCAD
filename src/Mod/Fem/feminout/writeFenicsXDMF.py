@@ -45,10 +45,18 @@ from .importToolsFem import get_MaxDimElementFromList
 ENCODING_ASCII = "ASCII"
 ENCODING_HDF5 = "HDF5"
 
-FreeCAD_Group_Dimensions = {"Vertex": 0, "Edge": 1, "Face": 2, "Volume": 3}
+FreeCAD_Group_Dimensions = {
+    "Vertex": 0,
+    "Node": 0,
+    "0DElement": 0,
+    "Edge": 1,
+    "Face": 2,
+    "Volume": 3,
+}
 
 FreeCAD_to_Fenics_XDMF_dict = {
     ("Node", 1): ("Polyvertex", 1),
+    ("Node", 2): ("Polyvertex", 1),
     ("Edge", 1): ("Polyline", 2),
     ("Edge", 2): ("Edge_3", 3),
     ("Triangle", 1): ("Triangle", 3),
@@ -152,10 +160,14 @@ def write_fenics_mesh_codim_xdmf(
             "Dimension of mesh incompatible with export" + f" XDMF function: {dim_topo}\n"
         )
 
-    nodeindices = [
-        (nodes_dict[ind] for ind in fem_mesh_obj.FemMesh.getElementNodes(fc_topo_ind))
-        for (fen_ind, fc_topo_ind) in enumerate(fc_topo)
-    ]
+    if dim_topo == 0:
+        # FemMesh.Nodes yields node IDs directly, whereas getElementNodes expects element IDs
+        nodeindices = [(nodes_dict[fc_topo_ind],) for fc_topo_ind in fc_topo]
+    else:
+        nodeindices = [
+            (nodes_dict[ind] for ind in fem_mesh_obj.FemMesh.getElementNodes(fc_topo_ind))
+            for (fen_ind, fc_topo_ind) in enumerate(fc_topo)
+        ]
 
     if encoding == ENCODING_ASCII:
         dataitem = ET.SubElement(
@@ -274,7 +286,7 @@ def write_fenics_mesh_xdmf(fem_mesh_obj, outputfile, group_values_dict={}, encod
         Console.PrintMessage(
             f"group id: {g} (label: {mesh_function_name})"
             + f" with element type {mesh_function_type} and"
-            + " codim {mesh_function_codim}\n"
+            + f" codim {mesh_function_codim}\n"
         )
 
         mesh_function_grid = ET.SubElement(
@@ -303,7 +315,12 @@ def write_fenics_mesh_xdmf(fem_mesh_obj, outputfile, group_values_dict={}, encod
         # which fixes the default value and the mark value
 
         for e in fem_mesh.getGroupElements(g):
-            elem_dict[e] = elem_mark_group
+            if mesh_function_type == "0DElement":
+                # 0DElement groups hold element IDs while codim-0D topology is indexed by node IDs
+                for node_id in fem_mesh.getElementNodes(e):
+                    elem_dict[node_id] = elem_mark_group
+            else:
+                elem_dict[e] = elem_mark_group
 
         val_array = np.array(
             [elem_dict.get(e, elem_mark_default) for e in mesh_function_topology_description]
