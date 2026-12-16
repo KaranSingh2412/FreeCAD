@@ -140,8 +140,7 @@ class Flowwriter:
                 self.write.material(name, "Reference Temperature", refTemp)
         for obj in self.write.getMember("App::MaterialObject"):
             m = obj.Material
-            refs = obj.References[0][1] if obj.References else self.write.getAllBodies()
-            for name in (n for n in refs if n in bodies):
+            for name in self.write.getMaterialBodies(obj, bodies):
                 self.write.material(name, "Name", m["Name"])
                 if "Density" in m:
                     density = self.write.convert(m["Density"], "M/L^3")

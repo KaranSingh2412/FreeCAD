@@ -193,3 +193,114 @@ class TestSolverElmer(unittest.TestCase):
         # fcc_print("Comparing {}  to  {}".format(inpfile_given, inpfile_totest))
         ret = testtools.compare_inp_files(inpfile_given, inpfile_totest)
         self.assertFalse(ret, f"Elmer write_inp_file for {base_name} test failed.\n{ret}")
+
+    # ********************************************************************************************
+    def _setup_bimetal_with_groups(self):
+        import ObjectsFem
+        from femexamples.thermomech_bimetal import setup
+
+        setup(self.document, "elmer", test_mode=True)
+        mesh = self.document.Mesh.FemMesh
+        for solid_name in ("Solid1", "Solid2"):
+            gid = mesh.addGroup(solid_name, "Volume")
+            mesh.addGroupElements(gid, [1])
+        self.document.Mesh.FemMesh = mesh
+
+        mat_unref = ObjectsFem.makeMaterialSolid(self.document, "MaterialUnref")
+        mat_unref.Material = {
+            "Name": "Custom",
+            "Density": "7874 kg/m^3",
+            "ThermalConductivity": "50.0 W/m/K",
+            "SpecificHeat": "460.5 J/kg/K",
+            "YoungsModulus": "211000 MPa",
+            "PoissonRatio": "0.29",
+            "ThermalExpansionCoefficient": "11.8e-6 1/K",
+        }
+        self.document.Analysis.addObject(mat_unref)
+        return mat_unref
+
+    # ********************************************************************************************
+    def test_unreferenced_material_does_not_overwrite_assigned(self):
+        self.set_unit_schema(0)
+        self._setup_bimetal_with_groups()
+        self.document.recompute()
+
+        analysis_dir = testtools.get_fem_test_tmp_dir(
+            self.pre_dir_name + "unreferenced_material_no_overwrite"
+        )
+        w = writer.Writer(self.document.SolverElmer, analysis_dir, testmode=True)
+        w.write_solver_input()
+
+        with open(join(analysis_dir, self.infilename + self.ending), encoding="utf-8") as f:
+            sif = f.read()
+
+        self.assertIn('Name = String "Copper"', sif)
+        self.assertIn('Name = String "Invar"', sif)
+        self.assertNotIn('Name = String "Custom"', sif)
+        self.assertIn("Heat Conductivity = Real 398.0", sif)
+        self.assertIn("Heat Conductivity = Real 13.5", sif)
+
+    # ********************************************************************************************
+    def test_unreferenced_material_fills_only_unassigned_bodies(self):
+        self.set_unit_schema(0)
+        self._setup_bimetal_with_groups()
+        self.document.removeObject("MaterialInvar")
+        self.document.recompute()
+
+        analysis_dir = testtools.get_fem_test_tmp_dir(
+            self.pre_dir_name + "unreferenced_material_fallback"
+        )
+        w = writer.Writer(self.document.SolverElmer, analysis_dir, testmode=True)
+        w.write_solver_input()
+
+        with open(join(analysis_dir, self.infilename + self.ending), encoding="utf-8") as f:
+            sif = f.read()
+
+        self.assertIn('Name = String "Copper"', sif)
+        self.assertIn('Name = String "Custom"', sif)
+        self.assertIn("Heat Conductivity = Real 398.0", sif)
+        self.assertIn("Heat Conductivity = Real 50.0", sif)
+
+    # ********************************************************************************************
+    def test_unreferenced_material_flow_and_static_current(self):
+        import ObjectsFem
+
+        self.set_unit_schema(0)
+        self._setup_bimetal_with_groups()
+        for name in ("Heat", "Elasticity", "MaterialCopper", "MaterialInvar", "MaterialUnref"):
+            self.document.removeObject(name)
+
+        ObjectsFem.makeEquationFlow(self.document, self.document.SolverElmer)
+        ObjectsFem.makeEquationStaticCurrent(self.document, self.document.SolverElmer)
+
+        geom = self.document.BooleanFragments
+        for name, mat_name, visc, cond, solid in (
+            ("MatWater", "Water", "0.001 Pa*s", "0.05 S/m", "Solid1"),
+            ("MatGlycerin", "Glycerin", "1.41 Pa*s", "0.001 S/m", "Solid2"),
+            ("MatUnrefFluid", "UnrefFluid", "0.05 Pa*s", "99.0 S/m", None),
+        ):
+            mat = ObjectsFem.makeMaterialFluid(self.document, name)
+            mat.Material = {
+                "Name": mat_name,
+                "Density": "1000 kg/m^3",
+                "DynamicViscosity": visc,
+                "ElectricalConductivity": cond,
+            }
+            if solid is not None:
+                mat.References = [(geom, solid)]
+            self.document.Analysis.addObject(mat)
+        self.document.recompute()
+
+        analysis_dir = testtools.get_fem_test_tmp_dir(
+            self.pre_dir_name + "unreferenced_material_flow_static"
+        )
+        w = writer.Writer(self.document.SolverElmer, analysis_dir, testmode=True)
+        w.write_solver_input()
+
+        with open(join(analysis_dir, self.infilename + self.ending), encoding="utf-8") as f:
+            sif = f.read()
+
+        self.assertIn('Name = String "Water"', sif)
+        self.assertIn('Name = String "Glycerin"', sif)
+        self.assertNotIn('Name = String "UnrefFluid"', sif)
+        self.assertNotIn("Electric Conductivity = Real 99.0", sif)

@@ -620,12 +620,23 @@ class Writer:
             return ("DynamicViscosity" in m) or ("KinematicViscosity" in m)
         return False
 
+    def _getMaterialReferencedBodies(self, matObj):
+        return [sub for _, subs in matObj.References for sub in subs]
+
+    def getMaterialBodies(self, matObj, bodies):
+        """Return target bodies for matObj without overwriting referenced bodies."""
+        if matObj.References:
+            refs = self._getMaterialReferencedBodies(matObj)
+        else:
+            refs = [name for name in self.getAllBodies() if self.getBodyMaterial(name) is None]
+        return [name for name in refs if name in bodies]
+
     def getBodyMaterial(self, name):
         for obj in self.getMember("App::MaterialObject"):
             # we can have e.g. the case there are 2 bodies and 2 materials
             # body 2 has material 2 as reference while material 1 has no reference
             # therefore we must not return a material when it is not referenced
-            if obj.References and (name in obj.References[0][1]):
+            if obj.References and (name in self._getMaterialReferencedBodies(obj)):
                 return obj
         # 'name' was not in the reference of any material
         return None

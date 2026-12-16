@@ -198,8 +198,7 @@ class DeformationWriter:
         # get the material data for all bodies
         for obj in self.write.getMember("App::MaterialObject"):
             m = obj.Material
-            refs = obj.References[0][1] if obj.References else self.write.getAllBodies()
-            for name in (n for n in refs if n in bodies):
+            for name in self.write.getMaterialBodies(obj, bodies):
                 # don't evaluate fluid material
                 if self.write.isBodyMaterialFluid(name):
                     break
