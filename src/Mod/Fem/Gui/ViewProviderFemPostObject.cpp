@@ -38,6 +38,7 @@
 #include <Inventor/nodes/SoTransparencyType.h>
 #include <functional>
 #include <limits>
+#include <unordered_map>
 
 
 #include <vtkCellArray.h>
@@ -140,6 +141,59 @@ private:
     using Connection = fastsignals::scoped_connection;
     Connection connectSelection;
 };
+
+std::unordered_map<const Gui::SoFCColorBar*, ViewProviderFemPostObject*>& colorBarOwners()
+{
+    static std::unordered_map<const Gui::SoFCColorBar*, ViewProviderFemPostObject*> owners;
+    return owners;
+}
+
+ViewProviderFemPostObject* getActiveColorBarOwner(const Gui::SoFCColorBar* colorBar)
+{
+    const auto& owners = colorBarOwners();
+    auto it = owners.find(colorBar);
+    return it != owners.end() ? it->second : nullptr;
+}
+
+void setActiveColorBarOwner(const Gui::SoFCColorBar* colorBar, ViewProviderFemPostObject* owner)
+{
+    auto& owners = colorBarOwners();
+    if (owner) {
+        owners[colorBar] = owner;
+    }
+    else {
+        owners.erase(colorBar);
+    }
+}
+
+ViewProviderFemPostObject* findVisiblePostObject(
+    Gui::Document* docGui,
+    const App::DocumentObject* excludeObj,
+    bool requireActiveField
+)
+{
+    Gui::Document* targetDoc = docGui ? docGui : Gui::Application::Instance->activeDocument();
+    if (!targetDoc || !targetDoc->getDocument()) {
+        return nullptr;
+    }
+
+    for (auto* obj : targetDoc->getDocument()->getObjects()) {
+        if (obj == excludeObj || !obj->isDerivedFrom<Fem::FemPostObject>()
+            || !obj->Visibility.getValue() || obj->isDerivedFrom<Fem::FemPostDataAtPointFilter>()) {
+            continue;
+        }
+
+        auto* vp = dynamic_cast<ViewProviderFemPostObject*>(targetDoc->getViewProvider(obj));
+        if (!vp) {
+            continue;
+        }
+        if (!requireActiveField || vp->Field.getValue() > 0) {
+            return vp;
+        }
+    }
+
+    return nullptr;
+}
 
 }  // namespace
 
@@ -305,9 +359,22 @@ ViewProviderFemPostObject::~ViewProviderFemPostObject()
 
 void ViewProviderFemPostObject::deleteColorBar()
 {
+    releaseColorBarOwnership();
     Gui::SoFCColorBarNotifier::instance().detach(m_colorBar);
     m_colorBar->Detach(this);
     m_colorBar->unref();
+}
+
+bool ViewProviderFemPostObject::isActiveColorBarOwner() const
+{
+    return getActiveColorBarOwner(m_colorBar) == this;
+}
+
+void ViewProviderFemPostObject::releaseColorBarOwnership()
+{
+    if (isActiveColorBarOwner()) {
+        setActiveColorBarOwner(m_colorBar, nullptr);
+    }
 }
 
 void ViewProviderFemPostObject::attach(App::DocumentObject* pcObj)
@@ -675,7 +742,7 @@ void ViewProviderFemPostObject::setRangeOfColorBar(float min, float max)
                 max = minF;
             }
         }
-        m_colorBar->setRange(min, max);
+        m_colorBar->setRange(min, max, m_colorBar->getColorScale().precision());
     }
     catch (const Base::ValueError& e) {
         e.reportException();
@@ -693,6 +760,8 @@ void ViewProviderFemPostObject::WriteColorData(bool ResetColorBarRange)
         return;
     }
 
+    const bool isVisible = getObject() && getObject()->Visibility.getValue();
+
     if (Field.getEnumVector().empty() || Field.getValue() == 0) {
         Base::Color cNone = NoneFieldColor.getValue();
         m_material->diffuseColor.setValue(SbColor(cNone.r, cNone.g, cNone.b));
@@ -700,9 +769,13 @@ void ViewProviderFemPostObject::WriteColorData(bool ResetColorBarRange)
         m_material->transparency.setValue(trans);
         m_materialBinding->value = SoMaterialBinding::OVERALL;
         m_materialBinding->touch();
-        // since there is no field, set the range to the default
-        // range as if a new object is created
-        setRangeOfColorBar(-0.5, 0.5);
+        if (ResetColorBarRange && isVisible
+            && !findVisiblePostObject(getDocument(), getObject(), true)) {
+            // since there is no field and no other visible post object uses the color bar,
+            // reset the range to the default range as if a new object is created
+            releaseColorBarOwnership();
+            setRangeOfColorBar(-0.5, 0.5);
+        }
         return;
     };
 
@@ -721,10 +794,21 @@ void ViewProviderFemPostObject::WriteColorData(bool ResetColorBarRange)
     }
 
     // build the lookuptable
-    if (ResetColorBarRange) {
-        double range[2];
-        data->GetRange(range, component);
-        setRangeOfColorBar(static_cast<float>(range[0]), static_cast<float>(range[1]));
+    if (ResetColorBarRange && isVisible) {
+        if (m_hasCustomRange) {
+            if (!isActiveColorBarOwner()) {
+                setRangeOfColorBar(m_customMin, m_customMax);
+                setActiveColorBarOwner(m_colorBar, this);
+            }
+        }
+        else {
+            double range[2];
+            data->GetRange(range, component);
+            setRangeOfColorBar(static_cast<float>(range[0]), static_cast<float>(range[1]));
+            m_autoMin = m_colorBar->getMinValue();
+            m_autoMax = m_colorBar->getMaxValue();
+            setActiveColorBarOwner(m_colorBar, this);
+        }
     }
 
     vtkIdType numPts = pd->GetNumberOfPoints();
@@ -842,12 +926,14 @@ void ViewProviderFemPostObject::onChanged(const App::Property* prop)
     }
 
     if (prop == &Field && setupPipeline()) {
+        m_hasCustomRange = false;
         if (!isRestoring()) {
             updateProperties();
         }
         WriteColorData(ResetColorBarRange);
     }
     else if (prop == &Component && setupPipeline()) {
+        m_hasCustomRange = false;
         WriteColorData(ResetColorBarRange);
     }
     else if (prop == &Transparency) {
@@ -960,37 +1046,21 @@ void ViewProviderFemPostObject::hide()
 {
     Gui::ViewProviderDocumentObject::hide();
     m_colorStyle->style = SoDrawStyle::INVISIBLE;
-    // The object is now hidden but the color bar is wrong
-    // if there are other FemPostObjects visible.
-    // We must therefore search for the first visible FemPostObject
-    // according to their order in the Tree View (excluding the point
-    // object FemPostDataAtPointFilter) and refresh its color bar.
 
-    // get all objects in the document
-    auto docGui = Gui::Application::Instance->activeDocument();
-    if (!docGui) {
+    const bool wasOwner = isActiveColorBarOwner();
+    releaseColorBarOwnership();
+    if (!wasOwner && getActiveColorBarOwner(m_colorBar) != nullptr) {
         return;
     }
-    auto doc = docGui->getDocument();
-    std::vector<App::DocumentObject*> ObjectsList = doc->getObjects();
-    App::DocumentObject* firstVisiblePostObject = nullptr;
-    // step through the objects
-    for (auto it : ObjectsList) {
-        if (it->isDerivedFrom<Fem::FemPostObject>()) {
-            if (!firstVisiblePostObject && it->Visibility.getValue()
-                && !it->isDerivedFrom<Fem::FemPostDataAtPointFilter>()) {
-                firstVisiblePostObject = it;
-                break;
-            }
-        }
+
+    // Hand off the shared color bar to the first visible post object
+    // (preferring one that actively displays a field).
+    ViewProviderFemPostObject* nextProvider = findVisiblePostObject(getDocument(), getObject(), true);
+    if (!nextProvider) {
+        nextProvider = findVisiblePostObject(getDocument(), getObject(), false);
     }
-    // refresh found object
-    if (firstVisiblePostObject) {
-        auto viewProvider = docGui->getViewProvider(firstVisiblePostObject);
-        auto FEMviewProvider = static_cast<FemGui::ViewProviderFemPostObject*>(viewProvider);
-        if (FEMviewProvider) {
-            FEMviewProvider->WriteColorData(true);
-        }
+    if (nextProvider) {
+        nextProvider->WriteColorData(true);
     }
 }
 
@@ -1005,6 +1075,27 @@ void ViewProviderFemPostObject::show()
 
 void ViewProviderFemPostObject::OnChange(Base::Subject<int>& /*rCaller*/, int /*rcReason*/)
 {
+    if (!getObject() || !getObject()->Visibility.getValue()) {
+        return;
+    }
+
+    if (Field.getValue() > 0) {
+        ViewProviderFemPostObject* owner = getActiveColorBarOwner(m_colorBar);
+        if (owner == this || owner == nullptr) {
+            const float currentMin = m_colorBar->getMinValue();
+            const float currentMax = m_colorBar->getMaxValue();
+            if (currentMin != m_autoMin || currentMax != m_autoMax) {
+                m_hasCustomRange = true;
+                m_customMin = currentMin;
+                m_customMax = currentMax;
+            }
+            else {
+                m_hasCustomRange = false;
+            }
+            setActiveColorBarOwner(m_colorBar, this);
+        }
+    }
+
     bool ResetColorBarRange = false;
     WriteColorData(ResetColorBarRange);
 }
@@ -1036,11 +1127,9 @@ bool ViewProviderFemPostObject::canDelete(App::DocumentObject* obj) const
 void ViewProviderFemPostObject::onSelectionChanged(const Gui::SelectionChanges& sel)
 {
     // If a FemPostObject is selected in the document tree we must refresh its
-    // color bar.
-    // But don't do this if the object is invisible because other objects with a
-    // color bar might be visible and the color bar is then wrong.
+    // color bar unless it already owns the active bar or is invisible.
     if (sel.Type == Gui::SelectionChanges::AddSelection) {
-        if (this->getObject()->Visibility.getValue()) {
+        if (this->getObject()->Visibility.getValue() && !isActiveColorBarOwner()) {
             updateMaterial();
         }
     }

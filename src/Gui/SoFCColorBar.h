@@ -80,6 +80,7 @@ public:
     float getMinValue() const;
     float getMaxValue() const;
     void setFormat(const SoLabelTextFormat& format);
+    void customize();
 
 protected:
     ~SoFCColorBar() override;
@@ -90,7 +91,6 @@ private:
     void prepareViewport(const SbVec2s& size, bool force = false);
     void updatePresentation();
     void setMode(ColorScaleMode mode);
-    void customize();
 
     float getBounds(const SbVec2s& size, float& minimumX, float& minimumY, float& maximumX, float& maximumY);
     float getBoundingWidth(const SbVec2s& size);

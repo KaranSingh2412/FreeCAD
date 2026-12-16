@@ -134,17 +134,12 @@ void ViewProviderFemPostPipeline::beforeDelete()
 
 void ViewProviderFemPostPipeline::onSelectionChanged(const Gui::SelectionChanges& sel)
 {
-    // If a FemPostObject is selected in the document tree we must refresh its
-    // color bar.
-    // But don't do this if the object is invisible because other objects with a
-    // color bar might be visible and the color bar is then wrong.
     if (sel.Type == Gui::SelectionChanges::AddSelection) {
-        if (this->getObject()->Visibility.getValue()) {
-            updateMaterial();
-        }
-        else {
+        if (!this->getObject()->Visibility.getValue()) {
             return;  // purposely nothing should be done
         }
+
+        ViewProviderFemPostObject::onSelectionChanged(sel);
 
         // Access analysis object
         ViewProviderFemAnalysis* analyzeView = getAnalyzeView(this->getObject());

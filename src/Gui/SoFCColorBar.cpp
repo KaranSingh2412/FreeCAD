@@ -690,7 +690,7 @@ void SoFCColorBar::customize()
         return;
     }
 
-    QWidget* parent = Gui::getMainWindow()->activeWindow();
+    QWidget* parent = Gui::getMainWindow() ? Gui::getMainWindow()->activeWindow() : nullptr;
     App::ColorGradient editableGradient;
     editableGradient.setProfile(colorScale->gradientProfile());
     Gui::Dialog::DlgSettingsColorGradientImp dialog(editableGradient, parent);
@@ -702,12 +702,14 @@ void SoFCColorBar::customize()
     position += QPoint(int(-1.1 * dialog.width()), int(-0.1 * dialog.height()));  // NOLINT
     dialog.move(position);
 
+    bool modified = false;
     auto applyProfile = [&](const App::ColorGradientProfile& profile, int precision) {
         colorScale->setGradientProfile(profile, precision);
         updatePresentation();
         Notify(0);
     };
     QObject::connect(&dialog, &Gui::Dialog::DlgSettingsColorGradientImp::colorModelChanged, [&] {
+        modified = true;
         try {
             applyProfile(dialog.getProfile(), dialog.numberOfDecimals());
         }
@@ -717,8 +719,9 @@ void SoFCColorBar::customize()
     });
 
     if (dialog.exec() != QDialog::Accepted) {
-        if (!originalProfile.isEqual(dialog.getProfile())
-            || dialog.numberOfDecimals() != originalPrecision) {
+        if (modified
+            && (!originalProfile.isEqual(dialog.getProfile())
+                || dialog.numberOfDecimals() != originalPrecision)) {
             applyProfile(originalProfile, originalPrecision);
         }
     }

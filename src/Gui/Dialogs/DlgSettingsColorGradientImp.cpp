@@ -236,7 +236,9 @@ int DlgSettingsColorGradientImp::numberOfLabels() const
 
 void DlgSettingsColorGradientImp::setNumberOfDecimals(int val, float fMin, float fMax)
 {
+    ui->spinBoxDecimals->blockSignals(true);
     ui->spinBoxDecimals->setValue(val);
+    ui->spinBoxDecimals->blockSignals(false);
     setRange(fMin, fMax);
 }
 

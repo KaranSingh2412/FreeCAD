@@ -114,7 +114,7 @@ public:
     // handling when object is deleted
     bool onDelete(const std::vector<std::string>&) override;
     bool canDelete(App::DocumentObject* obj) const override;
-    virtual void onSelectionChanged(const Gui::SelectionChanges& sel);
+    void onSelectionChanged(const Gui::SelectionChanges& sel) override;
 
     // setting up task dialogs
     virtual void setupTaskDialog(TaskDlgPost* dlg);
@@ -159,6 +159,8 @@ protected:
     vtkSmartPointer<vtkVertexGlyphFilter> m_points, m_pointsSurface;
 
 private:
+    bool isActiveColorBarOwner() const;
+    void releaseColorBarOwnership();
     void updateProperties();
     void update3D();
     void WritePointData(vtkPoints* points, vtkDataArray* normals, vtkDataArray* tcoords);
@@ -168,6 +170,11 @@ private:
 
     App::Enumeration m_coloringEnum, m_vectorEnum;
     bool m_blockPropertyChanges {false};
+    bool m_hasCustomRange {false};
+    float m_customMin {-0.5F};
+    float m_customMax {0.5F};
+    float m_autoMin {-0.5F};
+    float m_autoMax {0.5F};
 
     static App::PropertyFloatConstraint::Constraints sizeRange;
 };
