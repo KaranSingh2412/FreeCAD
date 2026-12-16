@@ -121,7 +121,28 @@ class TestPostDataObjectSecurity(unittest.TestCase):
 
     def open_malicious_document(self, entry_names):
         path = self.write_malicious_document(entry_names)
-        self.document = FreeCAD.openDocument(path)
+        vtk_probe = None
+        prev_vtk_window = None
+        if "BUILD_FEM_VTK_PYTHON" in FreeCAD.__cmake__:
+            try:
+                from vtkmodules.vtkCommonCore import vtkOutputWindow, vtkStringOutputWindow
+
+                prev_vtk_window = vtkOutputWindow.GetInstance()
+                vtk_probe = vtkStringOutputWindow()
+                vtkOutputWindow.SetInstance(vtk_probe)
+            except ImportError:
+                vtk_probe = None
+
+        try:
+            self.document = FreeCAD.openDocument(path)
+        finally:
+            if vtk_probe is not None:
+                from vtkmodules.vtkCommonCore import vtkOutputWindow
+
+                vtkOutputWindow.SetInstance(prev_vtk_window)
+
+        if vtk_probe is not None:
+            self.assertEqual(vtk_probe.GetOutput(), "")
 
         # Guard against a vacuous pass: if the hand written Document.xml ever stops matching
         # the schema, the object would silently not be restored and nothing would be extracted

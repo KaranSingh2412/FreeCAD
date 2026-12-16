@@ -27,8 +27,10 @@
 #include <vtkCompositeDataSet.h>
 #include <vtkMultiBlockDataSet.h>
 #include <vtkMultiPieceDataSet.h>
+#include <vtkOutputWindow.h>
 #include <vtkPolyData.h>
 #include <vtkRectilinearGrid.h>
+#include <vtkStringOutputWindow.h>
 #include <vtkStructuredGrid.h>
 #include <vtkUniformGrid.h>
 #include <vtkUnstructuredGrid.h>
@@ -71,6 +73,37 @@
 
 
 using namespace Fem;
+
+namespace
+{
+class ScopedVtkOutputRedirect
+{
+public:
+    ScopedVtkOutputRedirect()
+        : previous(vtkOutputWindow::GetInstance())
+        , capture(vtkSmartPointer<vtkStringOutputWindow>::New())
+    {
+        vtkOutputWindow::SetInstance(capture);
+    }
+
+    ~ScopedVtkOutputRedirect()
+    {
+        vtkOutputWindow::SetInstance(previous);
+    }
+
+    ScopedVtkOutputRedirect(const ScopedVtkOutputRedirect&) = delete;
+    ScopedVtkOutputRedirect& operator=(const ScopedVtkOutputRedirect&) = delete;
+
+    std::string output() const
+    {
+        return capture->GetOutput();
+    }
+
+private:
+    vtkSmartPointer<vtkOutputWindow> previous;
+    vtkSmartPointer<vtkStringOutputWindow> capture;
+};
+}  // namespace
 
 TYPESYSTEM_SOURCE(Fem::PropertyPostDataObject, App::Property)
 
@@ -551,12 +584,22 @@ void PropertyPostDataObject::RestoreDocFile(Base::Reader& reader)
             // needed anymore
             fi.deleteFile();
             fi = Base::FileInfo(fo.filePath() + "/datafile.vtm");
-            xmlReader = vtkSmartPointer<vtkXMLMultiBlockDataReader>::New();
+            if (fi.exists()) {
+                xmlReader = vtkSmartPointer<vtkXMLMultiBlockDataReader>::New();
+            }
         }
 
         if (xmlReader) {
-            xmlReader->SetFileName(fi.filePath().c_str());
-            xmlReader->Update();
+            std::string vtkOutput;
+            {
+                ScopedVtkOutputRedirect redirect;
+                xmlReader->SetFileName(fi.filePath().c_str());
+                xmlReader->Update();
+                vtkOutput = redirect.output();
+            }
+            if (!vtkOutput.empty()) {
+                Base::Console().warning("VTK reader warning for '{}': {}\n", fi.filePath(), vtkOutput);
+            }
 
             if (!xmlReader->GetOutputDataObject(0)) {
                 // Note: Do NOT throw an exception here because if the tmp. created file could
@@ -586,11 +629,17 @@ void PropertyPostDataObject::RestoreDocFile(Base::Reader& reader)
                 hasSetValue();
             }
         }
-        else {
+        else if (extension != "zip") {
             Base::Console().error(
                 "Dataset file '{}' is of unsupported type: {}. Data not loaded.\n",
                 fi.filePath(),
                 extension
+            );
+        }
+        else {
+            Base::Console().warning(
+                "Dataset file '{}' not found in extracted archive.\n",
+                fi.filePath()
             );
         }
     }

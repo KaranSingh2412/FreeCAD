@@ -174,6 +174,8 @@ int vtkFemFrameSourceAlgorithm::RequestData(
     }
 
     auto block = multiblock->GetBlock(idx);
-    output->ShallowCopy(block);
+    if (block) {
+        output->ShallowCopy(block);
+    }
     return 1;
 }
