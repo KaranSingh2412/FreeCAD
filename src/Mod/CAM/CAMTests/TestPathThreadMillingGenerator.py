@@ -244,3 +244,18 @@ class TestPathThreadMillingGenerator(PathTestBase):
         ]
         self.assertEqual([p.toGCode() for p in path], gcode)
         self.assertCoincide(start, FreeCAD.Vector(0, -2, zFinal))
+
+    def test12(self):
+        """Verify lowercase two-digit g03 matches uppercase G03 behavior"""
+        path_canonical, start_canonical = threadmilling.generate(
+            FreeCAD.Vector(), "G03", 0, 1, 1, 3, False, 2, None
+        )
+        path_variant, start_variant = threadmilling.generate(
+            FreeCAD.Vector(), "g03", 0, 1, 1, 3, False, 2, None
+        )
+        self.assertEqual(
+            [p.toGCode() for p in path_variant],
+            [p.toGCode() for p in path_canonical],
+        )
+        self.assertCoincide(start_variant, start_canonical)
+        self.assertTrue(threadmilling._Thread("g03", 0, 1, 1, True).isG3())

@@ -27,6 +27,7 @@ from FreeCAD import Vector
 from PySide import QtCore
 import Part
 import Path
+import Constants
 import Path.Base.Util as PathUtil
 import math
 from numpy import linspace
@@ -914,7 +915,7 @@ def RtoIJ(startpoint, command):
     """
     if "R" not in command.Parameters:
         raise ValueError("No R parameter in command")
-    if command.Name not in ["G2", "G02", "G03", "G3"]:
+    if command.Name not in Constants.GCODE_MOVE_ARC:
         raise ValueError("Not an arc command")
 
     endpoint = command.Placement.Base

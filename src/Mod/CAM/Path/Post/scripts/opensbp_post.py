@@ -366,7 +366,7 @@ class OpenSBPPost(PostProcessor):
 
         # We'll work in internal mm units till the final stringification
 
-        direction = "1" if command.Name in ["G2", "G02"] else "-1"
+        direction = "1" if command.Name in Constants.GCODE_MOVE_CW else "-1"
         x_val, y_val = params["X"], params["Y"]
         i_val, j_val = params["I"], params["J"]
         z_val = params["Z"]
@@ -434,7 +434,7 @@ class OpenSBPPost(PostProcessor):
                 center,
                 start_position,
                 end_position,
-                command_name == "G02",  # is it clockwise
+                command_name in Constants.GCODE_MOVE_CW,  # is it clockwise
             )
 
             # Nothing to do
@@ -506,7 +506,7 @@ class OpenSBPPost(PostProcessor):
         params = command.Parameters
         has_auto_spindle = self.values["AUTOMATIC_SPINDLE"]
 
-        if command.Name in ["M5", "M05"]:
+        if command.Name in Constants.MCODE_SPINDLE_OFF:
             # Spindle off
             if has_auto_spindle:
                 return "TR,0"

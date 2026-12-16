@@ -25,6 +25,8 @@ import Path
 import math
 from PySide.QtCore import QT_TRANSLATE_NOOP
 
+import Constants
+
 __title__ = "CAM Thread Milling generator"
 __author__ = "sliptonic (Brad Collette)"
 __url__ = "https://www.freecad.org"
@@ -79,7 +81,7 @@ class _Thread(object):
 
     def isG3(self):
         """isG3() ... returns True if this is a G3 command"""
-        return self.cmd in ["G3", "G03", "g3", "g03"]
+        return self.cmd.upper() in Constants.GCODE_MOVE_CCW
 
     def isUp(self):
         """isUp() ... returns True if the thread goes from the bottom up"""

@@ -32,6 +32,7 @@ from typing import Any, Callable, Dict, List, Tuple, Union
 import FreeCAD
 from FreeCAD import Units
 
+import Constants
 import Path
 import Path.Post.Utils as PostUtils
 from Path.Base.MachineState import MachineState
@@ -123,7 +124,7 @@ def check_for_spindle_wait(
     """Check for commands that might need a wait command after them."""
     cmd: str
 
-    if values["SPINDLE_WAIT"] > 0 and command in ("M3", "M03", "M4", "M04"):
+    if values["SPINDLE_WAIT"] > 0 and command in Constants.MCODE_SPINDLE_ON:
         gcode.append(f"{linenumber(values)}{format_command_line(values, command_line)}")
         cmd = format_command_line(values, ["G4", f'P{values["SPINDLE_WAIT"]}'])
         gcode.append(f"{linenumber(values)}{cmd}")
@@ -148,7 +149,7 @@ def check_for_suppressed_commands(
 def check_for_tlo(values: Values, gcode: Gcode, command: str, params: PathParameters) -> None:
     """Output a tool length command if USE_TLO is True."""
 
-    if command in ("M6", "M06") and values["USE_TLO"]:
+    if command in Constants.MCODE_TOOL_CHANGE and values["USE_TLO"]:
         cmd = format_command_line(values, ["G43", f'H{str(int(params["T"]))}'])
         gcode.append(f"{linenumber(values)}{cmd}")
 
@@ -158,7 +159,7 @@ def check_for_tool_change(
 ) -> bool:
     """Check for a tool change."""
 
-    if command in ("M6", "M06"):
+    if command in Constants.MCODE_TOOL_CHANGE:
         if values["OUTPUT_COMMENTS"]:
             comment = create_comment(values, "Begin toolchange")
             gcode.append(f"{linenumber(values)}{comment}")
@@ -318,9 +319,9 @@ def default_P_parameter(
     current_location: PathParameters,  # pylint: disable=unused-argument
 ) -> str:
     """Process the P parameter."""
-    if command in ("G2", "G02", "G3", "G03", "G5.2", "G5.3", "G10", "G54.1", "G59"):
+    if command in (*Constants.GCODE_MOVE_ARC, "G5.2", "G5.3", "G10", "G54.1", "G59"):
         return str(int(param_value))
-    if command in ("G4", "G04", "G76", "G82", "G86", "G89"):
+    if command in (*Constants.GCODE_DWELL, "G76", "G82", "G86", "G89"):
         return str(float(param_value))
     if command in ("G5", "G05", "G64"):
         return format_for_axis(values, Units.Quantity(param_value, Units.Length))
@@ -774,7 +775,7 @@ def parse_a_path(values: Values, gcode: Gcode, pathobj) -> None:
             command_line = []
 
         if command_line:
-            if command in ("M6", "M06") and swap_tool_change_order:
+            if command in Constants.MCODE_TOOL_CHANGE and swap_tool_change_order:
                 swapped_command_line = [
                     command_line[1],
                     command_line[0],

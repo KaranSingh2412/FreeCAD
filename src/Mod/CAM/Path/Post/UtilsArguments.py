@@ -35,6 +35,7 @@ from typing import Any, Callable, Dict, Tuple, Union
 
 from FreeCAD import Units
 
+import Constants
 import Path.Post.UtilsParse as PostUtilsParse
 
 # Define some types that are used throughout this file
@@ -574,16 +575,9 @@ def init_shared_values(values: Values) -> None:
     #
     # This defines the motion commands that might change the X, Y, and Z position.
     #
-    values["MOTION_COMMANDS"] = [
-        "G0",
-        "G00",
-        "G1",
-        "G01",
-        "G2",
-        "G02",
-        "G3",
-        "G03",
-    ]
+    values["MOTION_COMMANDS"] = (
+        Constants.GCODE_MOVE_RAPID + Constants.GCODE_MOVE_STRAIGHT + Constants.GCODE_MOVE_ARC
+    )
     #
     # Keeps track of the motion mode currently in use.
     # G90 for absolute moves, G91 for relative
@@ -693,7 +687,7 @@ def init_shared_values(values: Values) -> None:
     #
     # Defines which G-code commands are considered "rapid" moves.
     #
-    values["RAPID_MOVES"] = ["G0", "G00"]
+    values["RAPID_MOVES"] = list(Constants.GCODE_MOVE_RAPID)
     #
     # Any commands in this value are output after the operation(s)
     # and post_operation commands are output but before the

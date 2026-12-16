@@ -210,3 +210,18 @@ class TestDressupDragknife(PathTestBase):
         )
         self.assertArcsValid(commands)
         self.assertTwistShort(commands, FreeCAD.Vector(10, 0, 0), cw=True)
+
+    def test05(self):
+        """Two-digit G00/G01/G03 commands match single-digit Dragknife behavior."""
+        commands = self.dress(
+            [
+                Path.Command("G00", {"Z": SAFE}),
+                Path.Command("G00", {"X": 0, "Y": -10}),
+                Path.Command("G01", {"Z": DEPTH}),
+                Path.Command("G03", {"X": 10, "Y": 0, "I": 0, "J": 10}),
+                Path.Command("G01", {"X": 20, "Y": 0}),
+                Path.Command("G00", {"Z": SAFE}),
+            ]
+        )
+        self.assertArcsValid(commands)
+        self.assertTwistShort(commands, FreeCAD.Vector(10, 0, 0), cw=True)

@@ -202,7 +202,7 @@ class MachineState:
                 continue
 
             # G0's F is distinct
-            if command.Name in ["G0", "G00"] and p == "F":
+            if command.Name in Constants.GCODE_MOVE_RAPID and p == "F":
                 self.G0F = command.Parameters[p]
             else:
                 setattr(self, p, command.Parameters[p])

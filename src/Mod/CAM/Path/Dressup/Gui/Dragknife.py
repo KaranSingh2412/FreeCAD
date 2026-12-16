@@ -30,6 +30,8 @@ import PathScripts.PathUtils as PathUtils
 import Path.Dressup.Utils as PathDressup
 from PySide.QtCore import QT_TRANSLATE_NOOP
 
+import Constants
+
 # lazily loaded modules
 from lazy_loader.lazy_loader import LazyLoader
 
@@ -44,9 +46,9 @@ if FreeCAD.GuiUp:
 translate = FreeCAD.Qt.translate
 
 
-movecommands = ["G1", "G01", "G2", "G02", "G3", "G03"]
-rapidcommands = ["G0", "G00"]
-arccommands = ["G2", "G3", "G02", "G03"]
+movecommands = Constants.GCODE_MOVE_MILL
+rapidcommands = Constants.GCODE_MOVE_RAPID
+arccommands = Constants.GCODE_MOVE_ARC
 
 currLocation = {}
 
@@ -105,7 +107,7 @@ class ObjectDressup:
             radvector = arcLoc.sub(queue[1].Placement.Base)  # end point to center
             # tangent at the end of the arc, CCW; reverse it for a CW arc
             v1 = radvector.cross(FreeCAD.Vector(0, 0, 1))
-            if queue[1].Name in ["G2", "G02"]:
+            if queue[1].Name in Constants.GCODE_MOVE_CW:
                 v1 = v1.negative()
         else:
             v1 = queue[1].Placement.Base.sub(queue[2].Placement.Base)
@@ -118,7 +120,7 @@ class ObjectDressup:
             radvector = queue[1].Placement.Base.sub(arcLoc)  # center to start point
             # tangent at the start of the arc, CW; reverse it for a CCW arc
             v2 = radvector.cross(FreeCAD.Vector(0, 0, 1))
-            if queue[0].Name in ["G3", "G03"]:
+            if queue[0].Name in Constants.GCODE_MOVE_CCW:
                 v2 = v2.negative()
         else:
             v2 = queue[0].Placement.Base.sub(queue[1].Placement.Base)
@@ -147,7 +149,7 @@ class ObjectDressup:
                 radvector = arcLoc.sub(prevCommand.Placement.Base)  # Calculate vector at end of arc
 
             v1 = radvector.cross(FreeCAD.Vector(0, 0, 1))
-            if currCommand.Name in ["G2", "G02"]:
+            if currCommand.Name in Constants.GCODE_MOVE_CW:
                 v1 = D.rotate2D(v1, math.radians(180))
         else:
             v1 = currCommand.Placement.Base.sub(
@@ -186,7 +188,7 @@ class ObjectDressup:
 
         # Find angle subtended by the extension arc
         theta = math.atan2(queue[1].y - C.y, queue[1].x - C.x)
-        if queue[1].Name in ["G2", "G02"]:
+        if queue[1].Name in Constants.GCODE_MOVE_CW:
             theta = theta - offset / R
         else:
             theta = theta + offset / R
@@ -251,7 +253,7 @@ class ObjectDressup:
         theta = offset / R
 
         # the twist ends along the destination arc, so its direction decides
-        if queue[0].Name in ["G2", "G02"]:
+        if queue[0].Name in Constants.GCODE_MOVE_CW:
             newangle = segAngle - theta
         else:
             newangle = segAngle + theta
@@ -407,7 +409,7 @@ class ObjectDressup:
                         tempqueue = queue
                         tempqueue.insert(0, curCommand)
 
-                        if queue[1].Name in ["G01", "G1"]:
+                        if queue[1].Name in Constants.GCODE_MOVE_STRAIGHT:
                             temp = self.lineExtension(obj, tempqueue)
                             newpath.extend(temp[0])
                             lastxy = temp[0][-1].Placement.Base
@@ -454,7 +456,7 @@ class ObjectDressup:
                             #
                             #  DO THE EXTENSION
                             #
-                            if queue[1].Name in ["G01", "G1"]:
+                            if queue[1].Name in Constants.GCODE_MOVE_STRAIGHT:
                                 temp = self.lineExtension(obj, queue)
                                 newpath.extend(temp[0])
                                 replace = temp[1]
@@ -469,7 +471,7 @@ class ObjectDressup:
                             #
                             #  DO THE TWIST
                             #
-                            if queue[0].Name in ["G01", "G1"]:
+                            if queue[0].Name in Constants.GCODE_MOVE_STRAIGHT:
                                 temp = self.lineTwist(obj, queue, lastxy, twistCW)
                                 replace = temp[1]
                                 newpath.extend(temp[0])
