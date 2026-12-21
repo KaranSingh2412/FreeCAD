@@ -192,7 +192,21 @@ class TestPostDataObjectSecurity(unittest.TestCase):
         self.document = None
         FreeCAD.closeDocument(name)
 
+        temp_dir = FreeCAD.getTempPath()
+        before = set(os.listdir(temp_dir))
+
         self.document = FreeCAD.openDocument(path)
         restored = self.document.getObject("Pipeline").Data
         self.assertEqual(restored.GetNumberOfBlocks(), 1)
         self.assertEqual(restored.GetBlock(0).GetNumberOfPoints(), 3)
+
+        name = self.document.Name
+        self.document = None
+        FreeCAD.closeDocument(name)
+
+        leaked = set(os.listdir(temp_dir)) - before
+        self.assertEqual(
+            leaked,
+            set(),
+            "restoring post data left temporary files behind: {}".format(sorted(leaked)),
+        )
