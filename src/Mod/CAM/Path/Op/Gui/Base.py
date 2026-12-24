@@ -1680,7 +1680,7 @@ class TaskPanel:
             except Exception as ee:
                 Path.Log.debug("{}\n".format(ee))
             FreeCAD.ActiveDocument.commitTransaction()
-        self.cleanup(resetEdit)
+        self.cleanup(resetEdit, recompute=False)
         return True
 
     def preCleanup(self):
@@ -1691,13 +1691,14 @@ class TaskPanel:
         self.obj.ViewObject.Proxy.clearTaskPanel()
         self.obj.ViewObject.Visibility = self.visibility
 
-    def cleanup(self, resetEdit):
+    def cleanup(self, resetEdit, recompute=True):
         """cleanup() ... implements common cleanup tasks."""
         self.panelCleanup()
         FreeCADGui.Control.closeDialog()
         if resetEdit:
             FreeCADGui.ActiveDocument.resetEdit()
-        FreeCAD.ActiveDocument.recompute()
+        if recompute:
+            FreeCAD.ActiveDocument.recompute()
 
     def pageDirtyChanged(self, page):
         """pageDirtyChanged(page) ... internal callback"""
