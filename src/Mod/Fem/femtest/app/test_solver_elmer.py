@@ -193,3 +193,121 @@ class TestSolverElmer(unittest.TestCase):
         # fcc_print("Comparing {}  to  {}".format(inpfile_given, inpfile_totest))
         ret = testtools.compare_inp_files(inpfile_given, inpfile_totest)
         self.assertFalse(ret, f"Elmer write_inp_file for {base_name} test failed.\n{ret}")
+
+    # ********************************************************************************************
+    def test_heat_total_power_rejects_zero_volume(self):
+        import Fem
+        import ObjectsFem
+        import Part
+
+        fcc_print("")
+        self.set_unit_schema(0)  # mm/kg/s
+
+        doc = self.document
+        face_obj = doc.addObject("Part::Feature", "Face")
+        face_obj.Shape = Part.makePlane(10, 10)
+        doc.recompute()
+
+        analysis = ObjectsFem.makeAnalysis(doc, "Analysis")
+        solver = ObjectsFem.makeSolverElmer(doc, "SolverElmer")
+        solver.CoordinateSystem = "Cartesian 2D"
+        analysis.addObject(solver)
+        ObjectsFem.makeEquationHeat(doc, solver)
+
+        mat = ObjectsFem.makeMaterialSolid(doc, "MaterialSolid")
+        mat.Material = {
+            "Name": "Copper",
+            "Density": "8960 kg/m^3",
+            "ThermalConductivity": "398 W/m/K",
+            "SpecificHeat": "385 J/kg/K",
+        }
+        mat.References = [(face_obj, ("Face1",))]
+        analysis.addObject(mat)
+
+        bhs = ObjectsFem.makeConstraintBodyHeatSource(doc, "BodyHeatSource")
+        bhs.Mode = "Total Power"
+        bhs.TotalPower = "10 W"
+        bhs.References = [(face_obj, ("Face1",))]
+        analysis.addObject(bhs)
+
+        mesh = ObjectsFem.makeMeshGmsh(doc, "FEMMeshGmsh")
+        mesh.Shape = face_obj
+        fem_mesh = Fem.FemMesh()
+        fem_mesh.addNode(0, 0, 0, 1)
+        fem_mesh.addNode(10, 0, 0, 2)
+        fem_mesh.addNode(10, 10, 0, 3)
+        fem_mesh.addNode(0, 10, 0, 4)
+        fem_mesh.addFace([1, 2, 3], 1)
+        fem_mesh.addFace([1, 3, 4], 2)
+        group = fem_mesh.addGroup("Face1", "Face")
+        fem_mesh.addGroupElements(group, [1, 2])
+        mesh.FemMesh = fem_mesh
+        analysis.addObject(mesh)
+        doc.recompute()
+
+        working_dir = testtools.get_fem_test_tmp_dir(
+            self.pre_dir_name + get_namefromdef("test_")
+        )
+        w = writer.Writer(solver, working_dir, testmode=True)
+        with self.assertRaisesRegex(writer.WriteError, "Total Power.*non-zero volume"):
+            w.write_solver_input()
+
+    # ********************************************************************************************
+    def test_heat_total_power_solid_body(self):
+        import Fem
+        import ObjectsFem
+        import Part
+
+        fcc_print("")
+        self.set_unit_schema(0)  # mm/kg/s
+
+        doc = self.document
+        box_obj = doc.addObject("Part::Feature", "Box")
+        box_obj.Shape = Part.makeBox(10, 10, 10)  # 1000 mm^3 = 1e-6 m^3
+        doc.recompute()
+
+        analysis = ObjectsFem.makeAnalysis(doc, "Analysis")
+        solver = ObjectsFem.makeSolverElmer(doc, "SolverElmer")
+        analysis.addObject(solver)
+        ObjectsFem.makeEquationHeat(doc, solver)
+
+        mat = ObjectsFem.makeMaterialSolid(doc, "MaterialSolid")
+        mat.Material = {
+            "Name": "Copper",
+            "Density": "1000 kg/m^3",
+            "ThermalConductivity": "398 W/m/K",
+            "SpecificHeat": "385 J/kg/K",
+        }
+        mat.References = [(box_obj, ("Solid1",))]
+        analysis.addObject(mat)
+
+        bhs = ObjectsFem.makeConstraintBodyHeatSource(doc, "BodyHeatSource")
+        bhs.Mode = "Total Power"
+        bhs.TotalPower = "2 W"
+        bhs.References = [(box_obj, ("Solid1",))]
+        analysis.addObject(bhs)
+
+        mesh = ObjectsFem.makeMeshGmsh(doc, "FEMMeshGmsh")
+        mesh.Shape = box_obj
+        fem_mesh = Fem.FemMesh()
+        fem_mesh.addNode(0, 0, 0, 1)
+        fem_mesh.addNode(10, 0, 0, 2)
+        fem_mesh.addNode(0, 10, 0, 3)
+        fem_mesh.addNode(0, 0, 10, 4)
+        fem_mesh.addVolume([1, 2, 3, 4], 1)
+        group = fem_mesh.addGroup("Solid1", "Volume")
+        fem_mesh.addGroupElements(group, [1])
+        mesh.FemMesh = fem_mesh
+        analysis.addObject(mesh)
+        doc.recompute()
+
+        working_dir = testtools.get_fem_test_tmp_dir(
+            self.pre_dir_name + get_namefromdef("test_")
+        )
+        w = writer.Writer(solver, working_dir, testmode=True)
+        w.write_solver_input()
+
+        with open(join(working_dir, self.infilename + self.ending), encoding="utf-8") as f:
+            sif_text = f.read()
+        # 2 W / (1000 kg/m^3 * 1e-6 m^3) = 2000 W/kg
+        self.assertIn("Heat Source = Real 2000.0", sif_text)
