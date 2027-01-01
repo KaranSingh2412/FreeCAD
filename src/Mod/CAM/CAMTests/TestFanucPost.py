@@ -76,9 +76,9 @@ class TestFanucPost(IndustrialPostTestBase):
 
     @NEEDS_WORK_PLANES
     def test_plane_command_and_strategies(self):
-        """Fanuc writes the G68.2 family and can serve both DWO and TWP machines."""
+        """Fanuc writes the G68.2 family and supports DWO, post transform, and TWP."""
         self.assertEqual(PlaneCommand.G68_2, self.post.PLANE_COMMAND)
-        self.assertEqual(("dwo", "twp"), self.post.ROTATION_STRATEGIES)
+        self.assertEqual(("dwo", "post_transform", "twp"), self.post.ROTATION_STRATEGIES)
 
     # ------------------------------------------------------------------
     # program frame
@@ -396,6 +396,14 @@ class TestFanucTiltedWorkPlane(PathTestUtils.PathTestBase):
         self.assertRegex(lines[index], r"^G0 C", "C is sequence 0, A is 1")
         self.assertRegex(lines[index + 1], r"^G0 A")
         self.assertEqual("G54.2 P1", lines[index + 2])
+        self.assertNotIn(DECLARE, lines)
+        self.assertNotIn("G69", lines)
+        self.assertNotIn("G1 X10.000 Y0.000 Z-2.000 F600.000", lines, "the path is rotated")
+
+    def test_post_transform_commands_the_rotaries_and_rotates_the_path(self):
+        self._op("Tilted", self._plane())
+        _, lines = self._export(_machine_ac(RotationStrategy.POST_TRANSFORM))
+        self.assertTrue(any(re.match(r"^G0 [AC]", l) for l in lines), lines)
         self.assertNotIn(DECLARE, lines)
         self.assertNotIn("G69", lines)
         self.assertNotIn("G1 X10.000 Y0.000 Z-2.000 F600.000", lines, "the path is rotated")

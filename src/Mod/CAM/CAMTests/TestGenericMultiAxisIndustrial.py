@@ -516,3 +516,61 @@ class TestGenericMultiAxisIndustrialStandalone(IndustrialPostTestBase):
         notes = [s["Note"] for s in squawks if "rigid tapping" in s["Note"]]
         self.assertEqual(1, len(notes), squawks)
         self.assertIn("rigid tapping needs one", notes[0])
+
+    def test_post_transform_strategy_supported(self):
+        import FreeCAD
+        from Machine.models.machine import AxisRole, RotaryAxis, RotationStrategy
+        import Path.Main.Job as PathJob
+        import Path.Main.Workplane as PathWorkplane
+        import Path.Op.Custom as PathCustom
+        from Path.Post.Processor import PostProcessorFactory
+
+        self.assertEqual(("dwo", "post_transform", "twp"), self.post.ROTATION_STRATEGIES)
+        doc = FreeCAD.newDocument("TestGenericPostTransform")
+        try:
+            box = doc.addObject("Part::Box", "Box")
+            box.Length, box.Width, box.Height = 100, 100, 50
+            doc.recompute()
+            job = PathJob.Create("Job", [box], None)
+            doc.recompute()
+            axis = FreeCAD.Rotation(FreeCAD.Vector(0, 1, 0), 90).multVec(FreeCAD.Vector(0, 0, 1))
+            plane = PathWorkplane.createWorkplaneFromToolAxis(
+                job, axis, origin=FreeCAD.Vector(30, 10, 5)
+            )
+            op = PathCustom.Create("Tilted", parentJob=job)
+            op.Workplane = plane
+            doc.recompute()
+            op.Path = Path.Path(
+                [
+                    Path.Command("G0", {"X": 0, "Y": 0, "Z": 5}),
+                    Path.Command("G1", {"X": 10, "Y": 0, "Z": -2, "F": 10}),
+                ]
+            )
+
+            machine = Machine.create_3axis_config()
+            machine.name = "Test Generic 4Axis"
+            machine.rotary_axes["A"] = RotaryAxis(
+                name="A",
+                rotation_vector=FreeCAD.Vector(0, 1, 0),
+                role=AxisRole.TABLE_ROTARY,
+                parent=None,
+                sequence=0,
+            )
+            machine.kinematics.rotation_strategy = RotationStrategy.POST_TRANSFORM
+            machine.output.output_header = False
+            machine.output.comments.enabled = False
+            machine.output.precision.axis = 3
+            machine.output.precision.feed = 3
+            machine.processing.tool_change_format = Constants.ToolChangeFormat.NO_TOOL_CHANGE
+            machine.postprocessor_properties["uppercase_output"] = False
+            job.Proxy.getMachine = lambda: machine
+            post = PostProcessorFactory.get_post_processor(job, self.POST_NAME)
+            post.reinitialize()
+            post._machine = machine
+            post.apply_configuration_bundle()
+            lines = [line.strip() for _, g in post.export2() for line in g.splitlines()]
+            self.assertTrue(any(re.match(r"^G0 A", l) for l in lines), lines)
+            self.assertFalse(any(l.startswith("G68.2") for l in lines), lines)
+            self.assertNotIn("G1 X10.000 Y0.000 Z-2.000 F600.000", lines)
+        finally:
+            FreeCAD.closeDocument(doc.Name)

@@ -105,7 +105,7 @@ NOT_ON_A_HAAS = [f"G59.{n}" for n in range(1, 10)]
 class HaasPost(GenericMultiAxisIndustrial):
     """Post processor for Haas mills with the Next Generation Control."""
 
-    ROTATION_STRATEGIES = ("dwo", "twp")
+    ROTATION_STRATEGIES = ("dwo", "post_transform", "twp")
     WRITES_DWO_COMMAND = True
     if PlaneCommand is not None:
         PLANE_COMMAND = PlaneCommand.G268

@@ -81,6 +81,8 @@ class GenericMultiAxisIndustrial(PostProcessor):
     """Post processor for generic multi axis industrial machines, and the parent
     of the posts for specific industrial controls."""
 
+    ROTATION_STRATEGIES = ("dwo", "post_transform", "twp")
+
     # The mode command written before S<rpm> ahead of a rigid tap, "M29" on a
     # Fanuc. Empty when the control only wants the S word. Child posts set this.
     RIGID_TAP_MODE = ""

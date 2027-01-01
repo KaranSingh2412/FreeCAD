@@ -83,7 +83,7 @@ class TestHaasPost(IndustrialPostTestBase):
         self.assertEqual("G53 G0 Z0", own["end_spindle_empty_retract"]["default"])
         if PlaneCommand is not None:
             self.assertEqual(PlaneCommand.G268, self.post.PLANE_COMMAND)
-        self.assertEqual(("dwo", "twp"), self.post.ROTATION_STRATEGIES)
+        self.assertEqual(("dwo", "post_transform", "twp"), self.post.ROTATION_STRATEGIES)
 
     def test_no_g28_in_any_default(self):
         """A Haas ignores a dynamic work offset for G28; the defaults retract with G53."""
@@ -441,6 +441,16 @@ class TestHaasTiltedWorkPlane(PathTestUtils.PathTestBase):
         _, lines = self._export(_machine_bc(RotationStrategy.DWO))
         self.assertNotIn("G254", lines)
         self.assertIn("G1 X10.000 Y0.000 Z-2.000 F600.000", lines)
+
+    def test_post_transform_rotates_the_path_without_g254_or_g268(self):
+        self._op("Tilted", self._plane())
+        _, lines = self._export(_machine_bc(RotationStrategy.POST_TRANSFORM))
+        self.assertTrue(any(ROTARY.match(l) for l in lines), lines)
+        self.assertNotIn("G254", lines)
+        self.assertNotIn("G255", lines)
+        self.assertNotIn(DECLARE, lines)
+        self.assertNotIn("G269", lines)
+        self.assertNotIn("G1 X10.000 Y0.000 Z-2.000 F600.000", lines, "the path is rotated")
 
     # ------------------------------------------------------------------
     # refusals

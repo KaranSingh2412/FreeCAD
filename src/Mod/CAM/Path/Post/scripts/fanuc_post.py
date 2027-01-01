@@ -88,7 +88,7 @@ EXTRA_SUPPORTED = ["G54.1"] + GenericMultiAxisIndustrial.EXTRA_SUPPORTED
 class FanucPost(GenericMultiAxisIndustrial):
     """Post processor for Fanuc mill controls and Fanuc-compatible G-code."""
 
-    ROTATION_STRATEGIES = ("dwo", "twp")
+    ROTATION_STRATEGIES = ("dwo", "post_transform", "twp")
     if PlaneCommand is not None:
         PLANE_COMMAND = PlaneCommand.G68_2
 
