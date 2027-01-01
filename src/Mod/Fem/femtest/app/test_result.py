@@ -193,3 +193,53 @@ class TestResult(unittest.TestCase):
         self.assertEqual(
             disp_abs, expected_dispabs, "Calculated displacement abs are not the expected values."
         )
+
+    # ********************************************************************************************
+    def test_frd_frequency_preserves_step_time_precision(self):
+        import os
+        import tempfile
+
+        import ObjectsFem
+        from feminout import importCcxFrdResults
+
+        src_frd = join(testtools.get_fem_test_home_dir(), "calculix", "box_frequency.frd")
+        with open(src_frd, encoding="utf-8") as f:
+            lines = f.readlines()
+
+        split_idx = next(i for i, line in enumerate(lines) if "1PSTEP" in line)
+        end_idx = next(i for i, line in enumerate(lines) if line.strip() == "9999")
+        header = "".join(lines[:split_idx])
+        mode1_lines = lines[split_idx:end_idx]
+
+        # Both frequencies would round to 0.0 if rounded to two decimal places.
+        mode1 = "".join(line.replace("1.93865E-02", "1.00100E-03") for line in mode1_lines)
+        mode2_lines = []
+        for line in mode1_lines:
+            line = line.replace("1.93865E-02", "2.00200E-03")
+            if "PMODE" in line:
+                line = line[:30] + f"{2:6d}" + line[36:]
+            mode2_lines.append(line)
+        mode2 = "".join(mode2_lines)
+
+        analysis = ObjectsFem.makeAnalysis(self.document, "Analysis")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            frd_path = os.path.join(tmpdir, "two_close_modes.frd")
+            with open(frd_path, "w", encoding="utf-8") as f:
+                f.write(header + mode1 + mode2 + "".join(lines[end_idx:]))
+            importCcxFrdResults.importFrd(frd_path, analysis, result_analysis_type="frequency")
+
+        pipelines = [
+            obj for obj in self.document.Objects if obj.isDerivedFrom("Fem::FemPostPipeline")
+        ]
+        self.assertEqual(len(pipelines), 1)
+        if "BUILD_FEM_VTK_PYTHON" in FreeCAD.__cmake__:
+            import vtkmodules.vtkCommonDataModel  # noqa: F401
+
+            data = pipelines[0].Data
+            freqs = [
+                data.GetBlock(i).GetFieldData().GetArray("TimeValue").GetValue(0)
+                for i in range(data.GetNumberOfBlocks())
+            ]
+            self.assertEqual(len(freqs), 2)
+            self.assertAlmostEqual(freqs[0], 0.001001, places=6)
+            self.assertAlmostEqual(freqs[1], 0.002002, places=6)
